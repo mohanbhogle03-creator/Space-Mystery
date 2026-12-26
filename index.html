@@ -23,6 +23,46 @@ button:disabled{opacity:.4;cursor:not-allowed}.row{display:flex;gap:9px}.row>*{f
 #meeting button{margin-top:6px}
 .small{font-size:12px;color:#8faec4}.status{color:var(--cyan);font-weight:700}
 @media(max-width:560px){h1{font-size:25px}#bottom{align-items:stretch;flex-direction:column}#actions{justify-content:stretch}#actions button{flex:1}#feed{max-width:100%}#roster{top:auto;bottom:110px;right:14px;min-width:120px}}
+
+#roomShare{position:fixed;top:82px;left:50%;transform:translateX(-50%);z-index:20;
+  display:none;align-items:center;gap:12px;padding:12px 16px;
+  background:rgba(5,15,34,.96);border:2px solid #67f2e3;border-radius:16px;
+  box-shadow:0 8px 32px #000b;pointer-events:auto;min-width:220px;justify-content:center}
+#roomShare .codeLabel{font-size:11px;color:#a8c2d5;letter-spacing:1.5px;font-weight:800}
+#roomShare .codeValue{font-size:27px;line-height:1.2;color:#67f2e3;font-weight:900;letter-spacing:5px}
+#copyRoomCode{width:auto;margin:0;padding:10px 12px;font-size:13px;white-space:nowrap}
+@media(max-width:560px){#roomShare{top:92px;max-width:calc(100% - 24px);width:max-content}}
+
+/* Landscape-first mobile game layout */
+@media screen and (orientation: landscape) and (max-height: 600px) {
+  #menu { width:min(560px, calc(100% - 36px)); max-height:calc(100dvh - 24px); overflow:auto; padding:18px 22px; }
+  h1 { font-size:clamp(22px,4vh,30px); }
+  #menu p { margin:8px 0; }
+  #menu input, #menu button { padding:9px 12px; margin-top:7px; }
+  #hud { inset:0; }
+  #top { top:10px; left:10px; max-width: min(42vw, 360px); padding:8px 11px; font-size:13px; }
+  #roomShare { top:10px; left:50%; transform:translateX(-50%); padding:7px 12px; gap:9px; min-width:0; }
+  #roomShare .codeLabel { font-size:9px; }
+  #roomShare .codeValue { font-size:21px; letter-spacing:4px; }
+  #copyRoomCode { padding:8px 10px; font-size:12px; }
+  #roster { top:10px; right:10px; min-width:125px; padding:8px 10px; font-size:11px; }
+  #bottom { left:10px; right:10px; bottom:9px; display:flex; flex-direction:row; align-items:end; gap:8px; }
+  #feed { max-width:min(38vw,360px); padding:8px 10px; font-size:11px; }
+  #actions { flex-direction:row; gap:6px; }
+  #actions button { flex:0 1 auto; width:auto; padding:9px 11px; font-size:12px; }
+  #meeting { max-height:calc(100dvh - 20px); overflow:auto; padding:12px; }
+}
+@media screen and (orientation: portrait) and (max-width: 900px) {
+  #hud::after {
+    content:"For the best game view, rotate your phone sideways";
+    position:fixed; left:50%; bottom:12px; transform:translateX(-50%);
+    z-index:30; width:max-content; max-width:calc(100% - 24px);
+    padding:8px 12px; border-radius:12px; background:rgba(5,15,34,.82);
+    border:1px solid rgba(103,242,227,.45); color:#dffcff;
+    font-size:11px; text-align:center; pointer-events:none;
+  }
+}
+
 </style>
 </head>
 <body>
@@ -39,13 +79,26 @@ button:disabled{opacity:.4;cursor:not-allowed}.row{display:flex;gap:9px}.row>*{f
 <div id="hud">
  <div id="top" class="panel"><div><b>SPACE MYSTERY</b> · Room <span id="roomCode" class="status"></span></div><div class="small" id="role">Waiting in lobby…</div></div>
  <div id="roster" class="panel"></div>
+  <div id="roomShare">
+    <div><div class="codeLabel">SHARE ROOM CODE</div><div id="bigRoomCode" class="codeValue">-----</div></div>
+    <button id="copyRoomCode" type="button">Copy code</button>
+  </div>
  <div id="bottom"><div id="feed" class="panel">Waiting for crew…</div><div id="actions"><button id="start" style="display:none">Start (host)</button><button id="task">Do task</button><button id="report" class="secondary">Call meeting</button></div></div>
 </div>
 <div id="meeting" class="panel"><b>EMERGENCY MEETING</b><p>Who should be sent to the observation deck?</p><div id="votes"></div><button class="secondary" id="closeMeeting">Cancel</button></div>
 <script src="/socket.io/socket.io.js"></script>
 <script type="module">
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
-const socket=io();
+const socket=io({transports:["websocket","polling"], timeout:10000});
+socket.on("connect_error", err => {
+  const el=document.querySelector("#error");
+  if(el) el.textContent="Cannot reach the game server. Please try again in a moment.";
+  console.error("Space Mystery connection error:", err.message);
+});
+socket.on("connect", () => {
+  const el=document.querySelector("#error");
+  if(el) el.textContent="";
+});
 const sceneEl=document.querySelector("#scene");
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x071225);scene.fog=new THREE.Fog(0x071225,18,42);
 const camera=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.1,100);camera.position.set(0,13,15);camera.lookAt(0,0,0);
@@ -65,8 +118,11 @@ function makeAvatar(p){const g=new THREE.Group();const mat=new THREE.MeshStandar
 function updateRoster(players){document.querySelector("#roster").innerHTML="<b>CREW</b><br>"+players.map(p=>`${p.alive?"🟢":"⚫"} ${escapeHtml(p.name)}${p.id===myId?" (you)":""}`).join("<br>");}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function say(t){document.querySelector("#feed").textContent=t;}
-function enter(data){roomCode=data.code;myId=socket.id;document.querySelector("#roomCode").textContent=roomCode;document.querySelector("#menu").style.display="none";document.querySelector("#hud").style.display="block";document.querySelector("#start").style.display=data.isHost?"block":"none";say("Room created. Share the code with friends.");}
-function createOrJoin(which){const name=document.querySelector("#name").value;const color=colors[Math.floor(Math.random()*colors.length)];const payload={name,color};if(which==="room:join")payload.code=document.querySelector("#code").value;socket.emit(which,payload,res=>{if(!res.ok){document.querySelector("#error").textContent=res.error;return;}enter(res);});}
+function enter(data){roomCode=data.code;myId=socket.id;document.querySelector("#roomCode").textContent=roomCode;document.querySelector("#bigRoomCode").textContent=roomCode;document.querySelector("#roomShare").style.display="flex";document.querySelector("#menu").style.display="none";document.querySelector("#hud").style.display="block";document.querySelector("#start").style.display=data.isHost?"block":"none";say("Room created. Share the code with friends.");}
+function createOrJoin(which){
+if(!socket.connected){document.querySelector("#error").textContent="Game server is offline or still starting. Please wait and try again.";return;}
+const name=document.querySelector("#name").value;const color=colors[Math.floor(Math.random()*colors.length)];const payload={name,color};if(which==="room:join")payload.code=document.querySelector("#code").value;socket.emit(which,payload,res=>{if(!res.ok){document.querySelector("#error").textContent=res.error;return;}enter(res);});}
+document.querySelector("#copyRoomCode").onclick=async()=>{try{await navigator.clipboard.writeText(roomCode);document.querySelector("#copyRoomCode").textContent="Copied!";}catch(e){document.querySelector("#copyRoomCode").textContent=roomCode;}};
 document.querySelector("#create").onclick=()=>createOrJoin("room:create");
 document.querySelector("#joinToggle").onclick=()=>document.querySelector("#joinArea").style.display="block";
 document.querySelector("#join").onclick=()=>{document.querySelector("#code").value=document.querySelector("#code").value.toUpperCase();createOrJoin("room:join");};
