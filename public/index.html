@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Space Mystery — Online</title>
+<style>
+:root{--cyan:#67f2e3;--panel:rgba(7,17,36,.88);--line:rgba(125,220,255,.22)}
+*{box-sizing:border-box}body{margin:0;background:#050b19;color:#effaff;font-family:Inter,system-ui,Arial;overflow:hidden}
+#scene{position:fixed;inset:0}canvas{display:block}
+.panel{position:fixed;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:0 16px 60px #0008;backdrop-filter:blur(14px)}
+#menu{width:min(420px,calc(100% - 28px));left:50%;top:50%;transform:translate(-50%,-50%);padding:24px;z-index:5}
+h1{margin:0 0 6px;font-size:30px;letter-spacing:-1px}h1 span{color:var(--cyan)}p{color:#a8c2d5;line-height:1.45}
+input,button{width:100%;padding:13px 14px;border-radius:11px;border:1px solid #34516c;background:#0c1a2c;color:white;font:inherit;margin-top:9px}
+button{cursor:pointer;background:linear-gradient(135deg,#12b9c8,#2875d9);border:0;font-weight:800}button.secondary{background:#172a40;border:1px solid #36536c}
+button:disabled{opacity:.4;cursor:not-allowed}.row{display:flex;gap:9px}.row>*{flex:1}
+#hud{display:none;position:fixed;inset:0;pointer-events:none;z-index:2}
+#top{top:14px;left:14px;padding:11px 14px;max-width:calc(100% - 28px)}
+#bottom{bottom:14px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:end;gap:10px}
+#feed{padding:11px 14px;max-width:min(430px,65vw);font-size:13px}
+#actions{display:flex;gap:8px;pointer-events:auto}#actions button{width:auto;margin:0;padding:12px 14px}
+#roster{right:14px;top:14px;padding:12px 14px;min-width:150px;font-size:13px}
+#meeting{display:none;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,calc(100% - 28px));padding:18px;z-index:6}
+#meeting button{margin-top:6px}
+.small{font-size:12px;color:#8faec4}.status{color:var(--cyan);font-weight:700}
+@media(max-width:560px){h1{font-size:25px}#bottom{align-items:stretch;flex-direction:column}#actions{justify-content:stretch}#actions button{flex:1}#feed{max-width:100%}#roster{top:auto;bottom:110px;right:14px;min-width:120px}}
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<div id="menu" class="panel">
+  <h1>SPACE <span>MYSTERY</span></h1>
+  <p>A tiny 3D online crew-vs-impostor game. Create a room and share its code.</p>
+  <input id="name" maxlength="14" placeholder="Your player name" value="Player">
+  <div class="row"><button id="create">Create room</button><button id="joinToggle" class="secondary">Join room</button></div>
+  <div id="joinArea" style="display:none"><input id="code" maxlength="5" placeholder="5-character room code" autocapitalize="characters"><button id="join">Join game</button></div>
+  <p class="small">2–4 players · 3D view · Private room codes</p>
+  <div id="error" class="small" style="color:#ff9b9b"></div>
+</div>
+<div id="hud">
+ <div id="top" class="panel"><div><b>SPACE MYSTERY</b> · Room <span id="roomCode" class="status"></span></div><div class="small" id="role">Waiting in lobby…</div></div>
+ <div id="roster" class="panel"></div>
+ <div id="bottom"><div id="feed" class="panel">Waiting for crew…</div><div id="actions"><button id="start" style="display:none">Start (host)</button><button id="task">Do task</button><button id="report" class="secondary">Call meeting</button></div></div>
+</div>
+<div id="meeting" class="panel"><b>EMERGENCY MEETING</b><p>Who should be sent to the observation deck?</p><div id="votes"></div><button class="secondary" id="closeMeeting">Cancel</button></div>
+<script src="/socket.io/socket.io.js"></script>
+<script type="module">
+import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
+const socket=io();
+const sceneEl=document.querySelector("#scene");
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x071225);scene.fog=new THREE.Fog(0x071225,18,42);
+const camera=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.1,100);camera.position.set(0,13,15);camera.lookAt(0,0,0);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;sceneEl.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0x9bdcff,0x142038,2));
+const light=new THREE.DirectionalLight(0xffffff,2.2);light.position.set(7,14,5);light.castShadow=true;scene.add(light);
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(24,24),new THREE.MeshStandardMaterial({color:0x142b43,roughness:.88}));floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
+const grid=new THREE.GridHelper(24,24,0x26758b,0x1b3d56);grid.position.y=.012;scene.add(grid);
+function box(x,y,z,sx,sy,sz,color){const m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),new THREE.MeshStandardMaterial({color,roughness:.65}));m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;scene.add(m);return m}
+box(0,1.1,-10,21,2,1,0x1d4960);box(-10,1.1,0,1,2,20,0x1d4960);box(10,1.1,0,1,2,20,0x1d4960);box(0,1.1,10,21,2,1,0x1d4960);
+for(let i=0;i<6;i++){box(-7+i*2.8,.65,-6,1.3,1.3,1.3,0x23516a)}
+const starGeo=new THREE.BufferGeometry();const pts=[];for(let i=0;i<250;i++)pts.push((Math.random()-.5)*80,Math.random()*35+5,(Math.random()-.5)*80);
+starGeo.setAttribute("position",new THREE.Float32BufferAttribute(pts,3));scene.add(new THREE.Points(starGeo,new THREE.PointsMaterial({color:0x9edaff,size:.12})));
+const colors=["#36c6d8","#ff6b76","#f3bd4f","#9a7bff"];
+const avatars=new Map();let myId=null,myRole="unknown",roomCode="",phase="lobby",myPos={x:0,z:0},keys={},lastSend=0;
+function makeAvatar(p){const g=new THREE.Group();const mat=new THREE.MeshStandardMaterial({color:p.color||"#36c6d8",roughness:.45});const body=new THREE.Mesh(new THREE.CapsuleGeometry(.48,.72,5,10),mat);body.position.y=.85;body.castShadow=true;g.add(body);const visor=new THREE.Mesh(new THREE.BoxGeometry(.62,.3,.12),new THREE.MeshStandardMaterial({color:0x9eeaff,metalness:.4,roughness:.18}));visor.position.set(0,1.12,.43);g.add(visor);const pack=new THREE.Mesh(new THREE.BoxGeometry(.28,.65,.3),mat);pack.position.set(0,.85,-.48);g.add(pack);scene.add(g);g.position.set(p.x||0,0,p.z||0);avatars.set(p.id,{group:g,data:p});}
+function updateRoster(players){document.querySelector("#roster").innerHTML="<b>CREW</b><br>"+players.map(p=>`${p.alive?"🟢":"⚫"} ${escapeHtml(p.name)}${p.id===myId?" (you)":""}`).join("<br>");}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function say(t){document.querySelector("#feed").textContent=t;}
+function enter(data){roomCode=data.code;myId=socket.id;document.querySelector("#roomCode").textContent=roomCode;document.querySelector("#menu").style.display="none";document.querySelector("#hud").style.display="block";document.querySelector("#start").style.display=data.isHost?"block":"none";say("Room created. Share the code with friends.");}
+function createOrJoin(which){const name=document.querySelector("#name").value;const color=colors[Math.floor(Math.random()*colors.length)];const payload={name,color};if(which==="room:join")payload.code=document.querySelector("#code").value;socket.emit(which,payload,res=>{if(!res.ok){document.querySelector("#error").textContent=res.error;return;}enter(res);});}
+document.querySelector("#create").onclick=()=>createOrJoin("room:create");
+document.querySelector("#joinToggle").onclick=()=>document.querySelector("#joinArea").style.display="block";
+document.querySelector("#join").onclick=()=>{document.querySelector("#code").value=document.querySelector("#code").value.toUpperCase();createOrJoin("room:join");};
+document.querySelector("#start").onclick=()=>socket.emit("game:start");
+document.querySelector("#task").onclick=()=>{if(phase==="playing"){socket.emit("task:complete");say("Task submitted! Shared crew progress updated.");}};
+document.querySelector("#report").onclick=()=>socket.emit("meeting:call");
+document.querySelector("#closeMeeting").onclick=()=>document.querySelector("#meeting").style.display="none";
+socket.on("room:update",room=>{phase=room.phase;updateRoster(room.players);for(const p of room.players){if(!avatars.has(p.id))makeAvatar(p);const a=avatars.get(p.id);a.data=p;if(p.id!==myId)a.group.position.set(p.x,0,p.z);else if(p.x!==undefined){myPos={x:p.x,z:p.z};}}if(room.phase==="lobby")say(`Lobby · ${room.players.length}/4 players. ${room.players.length<2?"Need at least 2 players.":"Host can start the round."}`);if(room.phase==="playing")say("Round in progress. Move with WASD or arrow keys.");});
+socket.on("player:moved",p=>{const a=avatars.get(p.id);if(a)a.group.position.set(p.x,0,p.z);});
+socket.on("game:role",r=>{myRole=r.role;document.querySelector("#role").textContent="Your secret role: "+myRole.toUpperCase();say(myRole==="impostor"?"You are the impostor. Blend in!":"You are a crewmate. Complete shared tasks!");});
+socket.on("game:message",say);
+socket.on("meeting:open",info=>{const wrap=document.querySelector("#votes");wrap.innerHTML="";for(const [id,a] of avatars){if(id===myId)continue;const b=document.createElement("button");b.textContent="Vote: "+a.data.name;b.onclick=()=>{socket.emit("meeting:vote",{target:id});document.querySelector("#meeting").style.display="none";};wrap.appendChild(b);}document.querySelector("#meeting").style.display="block";say(info.caller+" called a meeting.");});
+addEventListener("keydown",e=>{keys[e.key.toLowerCase()]=true;});addEventListener("keyup",e=>{keys[e.key.toLowerCase()]=false;});
+function animate(t){requestAnimationFrame(animate);if(myId&&phase==="playing"){let dx=0,dz=0;if(keys.w||keys.arrowup)dz-=1;if(keys.s||keys.arrowdown)dz+=1;if(keys.a||keys.arrowleft)dx-=1;if(keys.d||keys.arrowright)dx+=1;if(dx||dz){const len=Math.hypot(dx,dz);myPos.x=Math.max(-9,Math.min(9,myPos.x+dx/len*.105));myPos.z=Math.max(-9,Math.min(9,myPos.z+dz/len*.105));const a=avatars.get(myId);if(a)a.group.position.set(myPos.x,0,myPos.z);if(t-lastSend>65){socket.emit("player:move",myPos);lastSend=t;}}}const me=avatars.get(myId);if(me){camera.position.x+=(me.group.position.x-camera.position.x)*.025;camera.position.z+=(me.group.position.z+15-camera.position.z)*.025;camera.lookAt(me.group.position.x,0,me.group.position.z);}renderer.render(scene,camera);}
+animate(0);
+addEventListener("resize",()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script>
+</body></html>
